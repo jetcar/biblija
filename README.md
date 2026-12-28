@@ -73,3 +73,42 @@
 2. [Слово в час сомнения](book/06-book-of-silence/02-hour-of-doubt.md)
 3. [Слово в час утраты](book/06-book-of-silence/03-hour-of-loss.md)
 4. [Слово благодарности](book/06-book-of-silence/04-gratitude.md)
+
+---
+
+## Микросервис для чтения и аудио (Rust)
+
+В репозитории есть лёгкий микросервис на **Rust (`axum` + `tokio` + `pulldown-cmark`)** для чтения, поиска и стриминга аудиокниги (~9 МБ RAM в работе, бинарник ~3 МБ, нативная поддержка `HTTP Range` для мгновенной перемотки MP3).
+
+* `server/` — исходники Rust-сервера и веб-интерфейс читалки (`server/static/`).
+* `tools/generate_audio.py` — офлайн-генератор компактных MP3 (48 кГц) на базе нейросети **Silero TTS v5** (голоса `eugene`, `aidar`, `xenia`, `baya`).
+* `Dockerfile` — многоступенчатая сборка для деплоя на VPS.
+
+### Быстрый старт
+
+1. **Сгенерировать MP3 для всех глав (один раз локально):**
+   ```bash
+   pip install -r tools/requirements.txt
+   python tools/generate_audio.py --voices eugene --sections full
+   ```
+   *(можно указать несколько голосов: `--voices eugene,xenia`)*
+
+2. **Запустить Rust-сервер локально:**
+   ```bash
+   cd server && cargo run --release
+   ```
+   После запуска читалка и плеер доступны на `http://127.0.0.1:8000/`.
+
+3. **Или собрать и запустить в Docker:**
+   ```bash
+   docker build -t biblija .
+   docker run -p 8000:8000 -v ./audio:/app/audio biblija
+   ```
+
+### REST API
+* `GET /api/health` — статус сервера, количество глав и готовых MP3.
+* `GET /api/books` — оглавление, сгруппированное по книгам.
+* `GET /api/chapters/{id}` — текст главы (HTML + Markdown) и список доступных аудио.
+* `GET /api/search?q=...` — полнотекстовый поиск по всей книге.
+* `GET /api/voices` — список голосов и число сгенерированных глав.
+* `GET /api/audio/{id}?voice=eugene&section=full` — стриминг MP3 с поддержкой `Range`.

@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Книга Света и Меры — Читалка и Аудио</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-header">
+        <div class="brand">
+          <div class="brand-mark">✦</div>
+          <div>
+            <div class="brand-title">Книга Света и Меры</div>
+            <div class="brand-sub">Современное Писание</div>
+          </div>
+        </div>
+        <button class="icon-btn mobile-only" id="closeSidebarBtn" title="Закрыть меню">✕</button>
+      </div>
+
+      <div class="search-box">
+        <input
+          type="search"
+          id="searchInput"
+          placeholder="Поиск по всей книге…"
+          autocomplete="off"
+        />
+      </div>
+
+      <div class="search-results hidden" id="searchResults"></div>
+      <nav class="toc" id="toc"></nav>
+
+      <div class="sidebar-footer">
+        <a href="/api/health" target="_blank" rel="noopener">Rust / Axum · API Health ↗</a>
+      </div>
+    </aside>
+
+    <div class="main-column">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="icon-btn mobile-only" id="openSidebarBtn" title="Оглавление">☰</button>
+          <span class="crumb" id="bookCrumb">Загрузка…</span>
+        </div>
+        <div class="topbar-controls">
+          <button class="pill-btn" id="listenQuickBtn" title="Слушать текущую главу">
+            ▶ Слушать
+          </button>
+          <div class="font-controls" role="group" aria-label="Размер шрифта">
+            <button class="icon-btn" id="fontDownBtn" title="Уменьшить шрифт">A−</button>
+            <button class="icon-btn" id="fontUpBtn" title="Увеличить шрифт">A+</button>
+          </div>
+          <button class="icon-btn" id="themeToggleBtn" title="Переключить тему">☀</button>
+        </div>
+      </header>
+
+      <main class="reader-scroll" id="readerScroll">
+        <article class="reader-content" id="chapterContent">
+          <p class="muted">Загрузка текста…</p>
+        </article>
+
+        <footer class="chapter-nav" id="chapterNav">
+          <button class="nav-btn" id="prevChapterBtn" disabled>← Предыдущая</button>
+          <span class="reading-meta" id="readingMeta"></span>
+          <button class="nav-btn" id="nextChapterBtn" disabled>Следующая →</button>
+        </footer>
+      </main>
+
+      <section class="audio-bar" id="audioBar" aria-label="Аудиоплеер">
+        <div class="audio-main">
+          <button class="play-btn" id="playPauseBtn" title="Воспроизвести / Пауза">
+            <span id="playIcon">▶</span>
+          </button>
+
+          <div class="audio-track">
+            <div class="audio-title-row">
+              <span class="audio-chapter-name" id="audioChapterName">—</span>
+              <span class="audio-status" id="audioStatus">Готово к озвучке</span>
+            </div>
+            <div class="audio-progress-row">
+              <span class="time-label" id="currentTimeLabel">00:00</span>
+              <input
+                type="range"
+                id="seekBar"
+                min="0"
+                max="100"
+                value="0"
+                step="0.1"
+                disabled
+              />
+              <span class="time-label" id="durationLabel">00:00</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="audio-options">
+          <label class="opt-group" title="Что озвучивать">
+            <select id="sectionSelect">
+              <option value="full" selected>Вся глава</option>
+              <option value="word">Только Слово / Притча</option>
+              <option value="reason">Опора разума</option>
+            </select>
+          </label>
+
+          <label class="opt-group" title="Голос диктора">
+            <select id="voiceSelect">
+              <option value="eugene" selected>Евгений (Silero v5, муж.)</option>
+              <option value="aidar">Айдар (Silero v5, муж.)</option>
+              <option value="xenia">Ксения (Silero v5, жен.)</option>
+              <option value="baya">Бая (Silero v5, жен.)</option>
+            </select>
+          </label>
+
+          <label class="opt-group" title="Скорость чтения">
+            <select id="speedSelect">
+              <option value="0.85">0.85×</option>
+              <option value="1" selected>1.0×</option>
+              <option value="1.15">1.15×</option>
+              <option value="1.3">1.3×</option>
+              <option value="1.5">1.5×</option>
+            </select>
+          </label>
+
+          <label class="auto-next-toggle" title="Автоматически переходить к следующей главе">
+            <input type="checkbox" id="autoNextCheckbox" checked />
+            <span>Авто</span>
+          </label>
+
+          <a class="icon-btn download-btn" id="downloadAudioBtn" href="#" download title="Скачать MP3">
+            ⬇
+          </a>
+        </div>
+
+        <audio id="audioEl" preload="metadata"></audio>
+      </section>
+    </div>
+  </div>
+
+  <div class="sidebar-backdrop hidden" id="sidebarBackdrop"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

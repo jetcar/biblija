@@ -7,3 +7,11 @@ desktop.ini
 *.tmp
 *.bak
 *.swp
+
+# Rust / Audio / Offline TTS models
+server/target/
+tools/.models/
+audio/
+__pycache__/
+*.pyc
+.venv/

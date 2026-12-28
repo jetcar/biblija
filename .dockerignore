@@ -1,0 +1,6 @@
+.git
+server/target
+tools/.models
+__pycache__
+*.pyc
+.venv
