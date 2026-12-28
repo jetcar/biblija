@@ -14,7 +14,9 @@ COPY --from=builder /build/target/release/biblija-server /usr/local/bin/biblija-
 COPY book ./book
 COPY server/static ./static
 # Mount or copy pre-generated MP3s to /app/audio
-RUN mkdir -p /app/audio
+RUN mkdir -p /app/audio && chmod -R a+rX /app
+
+USER 65532:65532
 
 ENV HOST=0.0.0.0
 ENV PORT=8000

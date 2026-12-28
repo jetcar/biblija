@@ -65,7 +65,7 @@
     if (!state.currentChapter) return "";
     const voice = voiceSelect.value;
     const section = sectionSelect.value;
-    return `/api/audio/${encodeURI(state.currentChapter.id)}?voice=${encodeURIComponent(voice)}&section=${encodeURIComponent(section)}`;
+    return `api/audio/${encodeURI(state.currentChapter.id)}?voice=${encodeURIComponent(voice)}&section=${encodeURIComponent(section)}`;
   }
 
   function currentAudioKey() {
@@ -210,7 +210,7 @@
 
   async function loadChapter(chapterId, autoPlay = false) {
     try {
-      const resp = await fetch(`/api/chapters/${encodeURI(chapterId)}`);
+      const resp = await fetch(`api/chapters/${encodeURI(chapterId)}`);
       if (!resp.ok) throw new Error("Глава не найдена");
       const chap = await resp.json();
       state.currentChapter = chap;
@@ -245,7 +245,7 @@
       return;
     }
     searchTimer = setTimeout(async () => {
-      const resp = await fetch(`/api/search?q=${encodeURIComponent(q)}`);
+      const resp = await fetch(`api/search?q=${encodeURIComponent(q)}`);
       if (!resp.ok) return;
       const data = await resp.json();
       searchResultsEl.innerHTML = "";
@@ -361,7 +361,7 @@
     applyTheme(state.theme);
     applyFontSize(state.fontSize);
 
-    const resp = await fetch("/api/books");
+    const resp = await fetch("api/books");
     const data = await resp.json();
     state.books = data.books || [];
     renderToc();

@@ -181,7 +181,7 @@ async fn api_chapter(
                 available_audio.push(AudioVariant {
                     voice: voice_id.to_string(),
                     section: sec.to_string(),
-                    url: format!("/api/audio/{}?voice={voice_id}&section={sec}", chap.summary.id),
+                    url: format!("api/audio/{}?voice={voice_id}&section={sec}", chap.summary.id),
                 });
             }
         }
@@ -297,6 +297,7 @@ async fn main() {
 
     let app = Router::new()
         .route("/", get(serve_index))
+        .route("/health", get(api_health))
         .route("/api/health", get(api_health))
         .route("/api/voices", get(api_voices))
         .route("/api/books", get(api_books))
