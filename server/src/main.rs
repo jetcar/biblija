@@ -121,6 +121,15 @@ fn comic_json_path(comics_dir: &Path, chap_id: &str) -> PathBuf {
     p
 }
 
+fn anime_video_path(comics_dir: &Path, chap_id: &str) -> PathBuf {
+    let mut p = comics_dir.to_path_buf();
+    for part in chap_id.split('/') {
+        p.push(part);
+    }
+    p.push("anime.mp4");
+    p
+}
+
 async fn api_health(State(state): State<Arc<AppState>>) -> impl IntoResponse {
     let total_audio = count_mp3_recursive(&state.audio_dir);
     let voices: Vec<&str> = VOICE_CATALOG.iter().map(|(id, _, _)| *id).collect();
@@ -162,6 +171,7 @@ async fn api_books(State(state): State<Arc<AppState>>) -> impl IntoResponse {
                 .iter()
                 .map(|c| {
                     let has_comic = comic_json_path(&state.comics_dir, &c.id).is_file();
+                    let has_video = anime_video_path(&state.comics_dir, &c.id).is_file();
                     json!({
                         "id": c.id,
                         "book_id": c.book_id,
@@ -171,6 +181,7 @@ async fn api_books(State(state): State<Arc<AppState>>) -> impl IntoResponse {
                         "word_count": c.word_count,
                         "reading_minutes": c.reading_minutes,
                         "has_comic": has_comic,
+                        "has_video": has_video,
                     })
                 })
                 .collect();
@@ -227,6 +238,12 @@ async fn api_chapter(
     }
 
     let has_comic = comic_json_path(&state.comics_dir, &chap.summary.id).is_file();
+    let has_video = anime_video_path(&state.comics_dir, &chap.summary.id).is_file();
+    let video_url = if has_video {
+        Some(format!("api/comic-assets/{}/anime.mp4", chap.summary.id))
+    } else {
+        None
+    };
 
     Json(json!({
         "id": chap.summary.id,
@@ -244,6 +261,8 @@ async fn api_chapter(
         "next_id": chap.next_id,
         "available_audio": available_audio,
         "has_comic": has_comic,
+        "has_video": has_video,
+        "video_url": video_url,
     }))
     .into_response()
 }
@@ -288,6 +307,15 @@ async fn api_comic(
                     );
                 }
             }
+        }
+    }
+
+    if anime_video_path(&state.comics_dir, &chap.summary.id).is_file() {
+        if let Some(obj) = val.as_object_mut() {
+            obj.insert(
+                "video_url".to_string(),
+                json!(format!("api/comic-assets/{}/anime.mp4", chap.summary.id)),
+            );
         }
     }
 
