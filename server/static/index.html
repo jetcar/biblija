@@ -44,6 +44,10 @@
           <span class="crumb" id="bookCrumb">Загрузка…</span>
         </div>
         <div class="topbar-controls">
+          <div class="mode-switch hidden" id="modeSwitch" role="group" aria-label="Режим чтения">
+            <button class="mode-btn active" id="modeTextBtn" data-mode="text">Текст</button>
+            <button class="mode-btn" id="modeComicBtn" data-mode="comic">Комикс</button>
+          </div>
           <button class="pill-btn" id="listenQuickBtn" title="Слушать текущую главу">
             ▶ Слушать
           </button>
@@ -59,6 +63,8 @@
         <article class="reader-content" id="chapterContent">
           <p class="muted">Загрузка текста…</p>
         </article>
+
+        <section class="comic-view hidden" id="comicView"></section>
 
         <footer class="chapter-nav" id="chapterNav">
           <button class="nav-btn" id="prevChapterBtn" disabled>← Предыдущая</button>

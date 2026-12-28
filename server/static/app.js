@@ -2,6 +2,8 @@
   const state = {
     books: [],
     currentChapter: null,
+    currentComic: null,
+    viewMode: "text",
     loadedAudioKey: null,
     usingSpeechFallback: false,
     fontSize: parseInt(localStorage.getItem("readerFontSize") || "19", 10),
@@ -12,6 +14,10 @@
   const searchInput = document.getElementById("searchInput");
   const searchResultsEl = document.getElementById("searchResults");
   const chapterContentEl = document.getElementById("chapterContent");
+  const comicViewEl = document.getElementById("comicView");
+  const modeSwitchEl = document.getElementById("modeSwitch");
+  const modeTextBtn = document.getElementById("modeTextBtn");
+  const modeComicBtn = document.getElementById("modeComicBtn");
   const bookCrumbEl = document.getElementById("bookCrumb");
   const readingMetaEl = document.getElementById("readingMeta");
   const prevBtn = document.getElementById("prevChapterBtn");
@@ -191,9 +197,17 @@
         const btn = document.createElement("button");
         btn.className = "toc-item";
         btn.dataset.id = chap.id;
-        btn.textContent = chap.title;
+        const labelSpan = document.createElement("span");
+        labelSpan.textContent = chap.title;
+        btn.appendChild(labelSpan);
+        if (chap.has_comic) {
+          const badge = document.createElement("span");
+          badge.className = "comic-badge";
+          badge.textContent = "Комикс";
+          btn.appendChild(badge);
+        }
         btn.addEventListener("click", () => {
-          loadChapter(chap.id);
+          loadChapter(chap.id, false, chap.has_comic && state.viewMode === "comic");
           closeMobileSidebar();
         });
         group.appendChild(btn);
@@ -208,12 +222,87 @@
     });
   }
 
-  async function loadChapter(chapterId, autoPlay = false) {
+  function setViewMode(mode) {
+    state.viewMode = mode;
+    const isComic = mode === "comic" && state.currentChapter?.has_comic;
+    modeTextBtn.classList.toggle("active", !isComic);
+    modeComicBtn.classList.toggle("active", isComic);
+    chapterContentEl.classList.toggle("hidden", isComic);
+    comicViewEl.classList.toggle("hidden", !isComic);
+    if (isComic) {
+      renderCurrentComic();
+    }
+  }
+
+  async function renderCurrentComic() {
+    if (!state.currentChapter?.has_comic) return;
+    if (state.currentComic?.chapter_id !== state.currentChapter.id) {
+      comicViewEl.innerHTML = `<p class="muted" style="text-align:center;">Загрузка комикса…</p>`;
+      const resp = await fetch(`api/comics/${encodeURI(state.currentChapter.id)}`);
+      if (!resp.ok) {
+        comicViewEl.innerHTML = `<p class="muted" style="text-align:center;">Не удалось загрузить комикс.</p>`;
+        return;
+      }
+      state.currentComic = await resp.json();
+    }
+    const comic = state.currentComic;
+    const panelsHtml = (comic.panels || [])
+      .map((p, idx) => {
+        const captionHtml = p.caption
+          ? `<p class="comic-caption">${p.caption}</p>`
+          : "";
+        const dialogueHtml = p.dialogue
+          ? `<div class="comic-dialogue">
+               ${p.speaker ? `<div class="comic-speaker">${p.speaker}</div>` : ""}
+               <p class="comic-speech">«${p.dialogue}»</p>
+             </div>`
+          : "";
+        return `
+          <figure class="comic-panel">
+            <div class="comic-panel-frame">
+              <span class="comic-panel-num">КАДР ${idx + 1} / ${comic.panels.length}</span>
+              <img src="${p.image_url}" alt="Кадр ${idx + 1}" loading="${idx < 2 ? "eager" : "lazy"}" />
+            </div>
+            <figcaption class="comic-panel-text">
+              ${captionHtml}
+              ${dialogueHtml}
+            </figcaption>
+          </figure>`;
+      })
+      .join("");
+
+    comicViewEl.innerHTML = `
+      <div class="comic-header">
+        <span class="comic-style-tag">${comic.style || "Комикс"}</span>
+        <h2>${comic.title || state.currentChapter.title}</h2>
+        ${comic.epigraph ? `<p class="comic-epigraph">${comic.epigraph}</p>` : ""}
+        <div class="comic-hint">Можно включить аудиоплеер внизу и слушать озвучку, листая кадры</div>
+      </div>
+      <div class="comic-strip">${panelsHtml}</div>
+      <div class="comic-footer-cta">
+        <button class="pill-btn" id="jumpToReasonBtn">Читать «Опору разума» и границу знания →</button>
+      </div>
+    `;
+    const jumpBtn = document.getElementById("jumpToReasonBtn");
+    if (jumpBtn) {
+      jumpBtn.addEventListener("click", () => {
+        setViewMode("text");
+        const h3s = Array.from(chapterContentEl.querySelectorAll("h3"));
+        const reasonHeading = h3s.find((el) => el.textContent.toLowerCase().includes("опора разума"));
+        if (reasonHeading) {
+          reasonHeading.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+      });
+    }
+  }
+
+  async function loadChapter(chapterId, autoPlay = false, preferComic = false) {
     try {
       const resp = await fetch(`api/chapters/${encodeURI(chapterId)}`);
       if (!resp.ok) throw new Error("Глава не найдена");
       const chap = await resp.json();
       state.currentChapter = chap;
+      state.currentComic = null;
 
       bookCrumbEl.textContent = `${chap.book_title} · ${chap.title}`;
       chapterContentEl.innerHTML = chap.html;
@@ -222,9 +311,17 @@
       nextBtn.disabled = !chap.next_id;
       audioChapterName.textContent = chap.title;
 
+      modeSwitchEl.classList.toggle("hidden", !chap.has_comic);
+      if (chap.has_comic && preferComic) {
+        setViewMode("comic");
+      } else {
+        setViewMode("text");
+      }
+
       highlightActiveToc(chap.id);
       readerScrollEl.scrollTo({ top: 0, behavior: "smooth" });
-      history.replaceState(null, "", `#${chap.id}`);
+      const modeParam = state.viewMode === "comic" && chap.has_comic ? "?mode=comic" : "";
+      history.replaceState(null, "", `${location.pathname}${modeParam}#${chap.id}`);
 
       resetAudioUI();
       if (autoPlay) {
@@ -333,10 +430,27 @@
   });
 
   prevBtn.addEventListener("click", () => {
-    if (state.currentChapter?.prev_id) loadChapter(state.currentChapter.prev_id);
+    if (state.currentChapter?.prev_id) {
+      loadChapter(state.currentChapter.prev_id, false, state.viewMode === "comic");
+    }
   });
   nextBtn.addEventListener("click", () => {
-    if (state.currentChapter?.next_id) loadChapter(state.currentChapter.next_id);
+    if (state.currentChapter?.next_id) {
+      loadChapter(state.currentChapter.next_id, false, state.viewMode === "comic");
+    }
+  });
+
+  modeTextBtn.addEventListener("click", () => {
+    setViewMode("text");
+    if (state.currentChapter) {
+      history.replaceState(null, "", `${location.pathname}#${state.currentChapter.id}`);
+    }
+  });
+  modeComicBtn.addEventListener("click", () => {
+    setViewMode("comic");
+    if (state.currentChapter) {
+      history.replaceState(null, "", `${location.pathname}?mode=comic#${state.currentChapter.id}`);
+    }
   });
 
   themeToggleBtn.addEventListener("click", () => {
@@ -366,9 +480,11 @@
     state.books = data.books || [];
     renderToc();
 
+    const params = new URLSearchParams(location.search);
+    const preferComic = params.get("mode") === "comic";
     const hashId = decodeURIComponent(location.hash.replace(/^#/, ""));
     const firstId = state.books[0]?.chapters[0]?.id || "00-preface";
-    await loadChapter(hashId || firstId);
+    await loadChapter(hashId || firstId, false, preferComic);
   }
 
   init();

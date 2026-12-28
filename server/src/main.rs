@@ -2,7 +2,7 @@ mod book;
 
 use axum::{
     extract::{Path as AxumPath, Query, Request, State},
-    http::StatusCode,
+    http::{header, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     routing::get,
     Json, Router,
@@ -34,6 +34,7 @@ const SECTIONS: &[&str] = &["full", "word", "reason"];
 struct AppState {
     repo: BookRepository,
     audio_dir: PathBuf,
+    comics_dir: PathBuf,
     static_dir: PathBuf,
 }
 
@@ -111,6 +112,15 @@ fn audio_file_path(audio_dir: &Path, voice: &str, section: &str, chap_id: &str) 
     p
 }
 
+fn comic_json_path(comics_dir: &Path, chap_id: &str) -> PathBuf {
+    let mut p = comics_dir.to_path_buf();
+    for part in chap_id.split('/') {
+        p.push(part);
+    }
+    p.push("comic.json");
+    p
+}
+
 async fn api_health(State(state): State<Arc<AppState>>) -> impl IntoResponse {
     let total_audio = count_mp3_recursive(&state.audio_dir);
     let voices: Vec<&str> = VOICE_CATALOG.iter().map(|(id, _, _)| *id).collect();
@@ -142,10 +152,39 @@ async fn api_voices(State(state): State<Arc<AppState>>) -> impl IntoResponse {
 }
 
 async fn api_books(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+    let books: Vec<serde_json::Value> = state
+        .repo
+        .books
+        .iter()
+        .map(|b| {
+            let chapters: Vec<serde_json::Value> = b
+                .chapters
+                .iter()
+                .map(|c| {
+                    let has_comic = comic_json_path(&state.comics_dir, &c.id).is_file();
+                    json!({
+                        "id": c.id,
+                        "book_id": c.book_id,
+                        "book_title": c.book_title,
+                        "title": c.title,
+                        "epigraph": c.epigraph,
+                        "word_count": c.word_count,
+                        "reading_minutes": c.reading_minutes,
+                        "has_comic": has_comic,
+                    })
+                })
+                .collect();
+            json!({
+                "id": b.id,
+                "title": b.title,
+                "chapters": chapters,
+            })
+        })
+        .collect();
     Json(json!({
         "title": "Книга Света и Меры",
         "subtitle": "Современное Писание о Создателе, душе и законах бытия",
-        "books": state.repo.books,
+        "books": books,
     }))
 }
 
@@ -187,6 +226,8 @@ async fn api_chapter(
         }
     }
 
+    let has_comic = comic_json_path(&state.comics_dir, &chap.summary.id).is_file();
+
     Json(json!({
         "id": chap.summary.id,
         "book_id": chap.summary.book_id,
@@ -202,8 +243,96 @@ async fn api_chapter(
         "prev_id": chap.prev_id,
         "next_id": chap.next_id,
         "available_audio": available_audio,
+        "has_comic": has_comic,
     }))
     .into_response()
+}
+
+async fn api_comic(
+    State(state): State<Arc<AppState>>,
+    AxumPath(raw_id): AxumPath<String>,
+) -> Response {
+    let id = raw_id.trim_matches('/');
+    let Some(chap) = state.repo.get(id) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "detail": "Глава не найдена" })),
+        )
+            .into_response();
+    };
+
+    let manifest_path = comic_json_path(&state.comics_dir, &chap.summary.id);
+    let Ok(raw_json) = std::fs::read_to_string(&manifest_path) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "detail": "Комикс для этой главы ещё не создан" })),
+        )
+            .into_response();
+    };
+
+    let Ok(mut val) = serde_json::from_str::<serde_json::Value>(&raw_json) else {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "detail": "Ошибка чтения comic.json" })),
+        )
+            .into_response();
+    };
+
+    if let Some(panels) = val.get_mut("panels").and_then(|p| p.as_array_mut()) {
+        for panel in panels {
+            if let Some(img) = panel.get("image").and_then(|v| v.as_str()).map(str::to_string) {
+                if let Some(obj) = panel.as_object_mut() {
+                    obj.insert(
+                        "image_url".to_string(),
+                        json!(format!("api/comic-assets/{}/{}", chap.summary.id, img)),
+                    );
+                }
+            }
+        }
+    }
+
+    Json(val).into_response()
+}
+
+async fn api_comic_asset(
+    State(state): State<Arc<AppState>>,
+    AxumPath(raw_path): AxumPath<String>,
+    req: Request,
+) -> Response {
+    let rel = raw_path.trim_matches('/');
+    if rel.is_empty() || rel.contains("..") || rel.contains('\\') {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+
+    let mut target = state.comics_dir.clone();
+    for part in rel.split('/') {
+        if part.is_empty() || part == "." || part == ".." {
+            return StatusCode::BAD_REQUEST.into_response();
+        }
+        target.push(part);
+    }
+
+    let (Ok(canon_root), Ok(canon_target)) = (
+        std::fs::canonicalize(&state.comics_dir),
+        std::fs::canonicalize(&target),
+    ) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+
+    if !canon_target.starts_with(&canon_root) || !canon_target.is_file() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+
+    match ServeFile::new(canon_target).oneshot(req).await {
+        Ok(mut res) => {
+            res.headers_mut().insert(
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("public, max-age=86400"),
+            );
+            res.into_response()
+        }
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
 }
 
 async fn api_audio(
@@ -278,6 +407,7 @@ async fn main() {
 
     let book_dir = resolve_dir("BOOK_DIR", &["./book", "../book"]);
     let audio_dir = resolve_dir("AUDIO_DIR", &["./audio", "../audio"]);
+    let comics_dir = resolve_dir("COMICS_DIR", &["./comics", "../comics"]);
     let static_dir = resolve_dir("STATIC_DIR", &["./server/static", "./static"]);
 
     let repo = BookRepository::load(&book_dir).expect("Failed to load book markdown files");
@@ -286,12 +416,14 @@ async fn main() {
         chapters = repo.chapters.len(),
         book_dir = %book_dir.display(),
         audio_dir = %audio_dir.display(),
+        comics_dir = %comics_dir.display(),
         "Loaded book repository"
     );
 
     let state = Arc::new(AppState {
         repo,
         audio_dir,
+        comics_dir,
         static_dir: static_dir.clone(),
     });
 
@@ -304,6 +436,8 @@ async fn main() {
         .route("/api/search", get(api_search))
         .route("/api/chapters/{*id}", get(api_chapter))
         .route("/api/audio/{*id}", get(api_audio))
+        .route("/api/comics/{*id}", get(api_comic))
+        .route("/api/comic-assets/{*path}", get(api_comic_asset))
         .nest_service("/static", ServeDir::new(static_dir))
         .layer(CorsLayer::permissive())
         .layer(CompressionLayer::new())
