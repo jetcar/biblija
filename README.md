@@ -2,7 +2,7 @@
 
 > *Рабочее название. Его можно изменить в любой момент.*
 > **Подзаголовок:** Современное Писание о Создателе, душе и законах бытия.
-> **Статус:** Первое полное издание завершено (Предисловие + 6 Книг, 23 текста).
+> **Статус:** Первое полное издание завершено (Предисловие + 6 Книг, 28 текстов).
 
 ---
 
@@ -56,6 +56,11 @@
 3. [Притча 3. О садовнике и безупречном алгоритме](book/04-book-of-parables/03-gardener-and-algorithm.md)
 4. [Притча 4. О человеке, который собирал зеркала](book/04-book-of-parables/04-man-who-collected-mirrors.md)
 5. [Притча 5. О последнем костре](book/04-book-of-parables/05-the-last-fire.md)
+6. [Притча 6. О капитане, который верил старой лоции](book/04-book-of-parables/06-captain-and-the-ancient-chart.md)
+7. [Притча 7. О трёх секундах перед ударом](book/04-book-of-parables/07-bridge-of-three-seconds.md)
+8. [Притча 8. О мастере, который переучивал свои руки](book/04-book-of-parables/08-master-who-retrained-his-hands.md)
+9. [Притча 9. О башне с толстым стеклом](book/04-book-of-parables/09-tower-with-thick-glass.md)
+10. [Притча 10. О «чёрном ящике» дальнего корабля](book/04-book-of-parables/10-black-box-of-the-voyager.md)
 
 ### Книга V. Книга Выбора (Этика будущего)
 1. [Глава 1. Чужой разум и созданный разум](book/05-book-of-choice/01-created-minds.md)
