@@ -15,11 +15,9 @@
   const searchResultsEl = document.getElementById("searchResults");
   const chapterContentEl = document.getElementById("chapterContent");
   const comicViewEl = document.getElementById("comicView");
-  const animeViewEl = document.getElementById("animeView");
   const modeSwitchEl = document.getElementById("modeSwitch");
   const modeTextBtn = document.getElementById("modeTextBtn");
   const modeComicBtn = document.getElementById("modeComicBtn");
-  const modeAnimeBtn = document.getElementById("modeAnimeBtn");
   const bookCrumbEl = document.getElementById("bookCrumb");
   const readingMetaEl = document.getElementById("readingMeta");
   const prevBtn = document.getElementById("prevChapterBtn");
@@ -202,31 +200,14 @@
         const labelSpan = document.createElement("span");
         labelSpan.textContent = chap.title;
         btn.appendChild(labelSpan);
-        const badgesWrap = document.createElement("span");
-        badgesWrap.className = "toc-badges";
-        if (chap.has_video) {
-          const vBadge = document.createElement("span");
-          vBadge.className = "anime-badge";
-          vBadge.textContent = "▶ Аниме";
-          badgesWrap.appendChild(vBadge);
-        }
         if (chap.has_comic) {
           const badge = document.createElement("span");
           badge.className = "comic-badge";
           badge.textContent = "Комикс";
-          badgesWrap.appendChild(badge);
-        }
-        if (badgesWrap.childNodes.length) {
-          btn.appendChild(badgesWrap);
+          btn.appendChild(badge);
         }
         btn.addEventListener("click", () => {
-          const nextMode =
-            state.viewMode === "anime" && chap.has_video
-              ? "anime"
-              : state.viewMode === "comic" && chap.has_comic
-                ? "comic"
-                : "text";
-          loadChapter(chap.id, false, nextMode);
+          loadChapter(chap.id, false, chap.has_comic && state.viewMode === "comic");
           closeMobileSidebar();
         });
         group.appendChild(btn);
@@ -241,81 +222,15 @@
     });
   }
 
-  function pauseAnimeVideo() {
-    const vid = document.getElementById("animeVideo");
-    if (vid && !vid.paused) {
-      vid.pause();
-    }
-  }
-
   function setViewMode(mode) {
-    const canAnime = Boolean(state.currentChapter?.has_video);
-    const canComic = Boolean(state.currentChapter?.has_comic);
-    let resolved = "text";
-    if (mode === "anime" && canAnime) resolved = "anime";
-    else if (mode === "comic" && canComic) resolved = "comic";
-
-    if (resolved !== "anime") {
-      pauseAnimeVideo();
-    }
-
-    state.viewMode = resolved;
-    modeTextBtn.classList.toggle("active", resolved === "text");
-    modeComicBtn.classList.toggle("active", resolved === "comic");
-    modeAnimeBtn.classList.toggle("active", resolved === "anime");
-
-    chapterContentEl.classList.toggle("hidden", resolved !== "text");
-    comicViewEl.classList.toggle("hidden", resolved !== "comic");
-    animeViewEl.classList.toggle("hidden", resolved !== "anime");
-
-    if (resolved === "comic") {
+    state.viewMode = mode;
+    const isComic = mode === "comic" && state.currentChapter?.has_comic;
+    modeTextBtn.classList.toggle("active", !isComic);
+    modeComicBtn.classList.toggle("active", isComic);
+    chapterContentEl.classList.toggle("hidden", isComic);
+    comicViewEl.classList.toggle("hidden", !isComic);
+    if (isComic) {
       renderCurrentComic();
-    } else if (resolved === "anime") {
-      renderCurrentAnime();
-    }
-  }
-
-  function renderCurrentAnime() {
-    const chap = state.currentChapter;
-    if (!chap?.has_video || !chap.video_url) return;
-    const posterUrl = `api/comic-assets/${encodeURI(chap.id)}/panel-02.webp`;
-    animeViewEl.innerHTML = `
-      <div class="comic-header">
-        <span class="comic-style-tag">Аниме · Пилотный выпуск</span>
-        <h2>${chap.title}</h2>
-        ${chap.epigraph ? `<p class="comic-epigraph">${chap.epigraph}</p>` : ""}
-        <div class="comic-hint">Аниме-версия главы · 16:9 · без закадрового текста</div>
-      </div>
-      <div class="anime-player-frame">
-        <video id="animeVideo" controls playsinline preload="metadata" poster="${posterUrl}">
-          <source src="${chap.video_url}" type="video/mp4" />
-          Ваш браузер не поддерживает воспроизведение MP4.
-        </video>
-      </div>
-      <div class="anime-actions">
-        <a class="pill-btn" href="${chap.video_url}" download="${chap.id.replace("/", "-")}-anime.mp4">⬇ Скачать MP4</a>
-        <button class="nav-btn" id="animeToComicBtn">Открыть комикс</button>
-        <button class="nav-btn" id="animeToTextBtn">Читать текст</button>
-      </div>
-    `;
-    const vid = document.getElementById("animeVideo");
-    if (vid) {
-      vid.addEventListener("play", () => {
-        stopSpeechFallback();
-        if (!audioEl.paused) audioEl.pause();
-      });
-    }
-    const toComic = document.getElementById("animeToComicBtn");
-    if (toComic) toComic.addEventListener("click", () => switchModeAndUrl("comic"));
-    const toText = document.getElementById("animeToTextBtn");
-    if (toText) toText.addEventListener("click", () => switchModeAndUrl("text"));
-  }
-
-  function switchModeAndUrl(mode) {
-    setViewMode(mode);
-    if (state.currentChapter) {
-      const q = state.viewMode === "text" ? "" : `?mode=${state.viewMode}`;
-      history.replaceState(null, "", `${location.pathname}${q}#${state.currentChapter.id}`);
     }
   }
 
@@ -381,7 +296,7 @@
     }
   }
 
-  async function loadChapter(chapterId, autoPlay = false, preferMode = "text") {
+  async function loadChapter(chapterId, autoPlay = false, preferComic = false) {
     try {
       const resp = await fetch(`api/chapters/${encodeURI(chapterId)}`);
       if (!resp.ok) throw new Error("Глава не найдена");
@@ -396,14 +311,8 @@
       nextBtn.disabled = !chap.next_id;
       audioChapterName.textContent = chap.title;
 
-      const hasAnyAlt = chap.has_comic || chap.has_video;
-      modeSwitchEl.classList.toggle("hidden", !hasAnyAlt);
-      modeComicBtn.classList.toggle("hidden", !chap.has_comic);
-      modeAnimeBtn.classList.toggle("hidden", !chap.has_video);
-
-      if (preferMode === "anime" && chap.has_video) {
-        setViewMode("anime");
-      } else if (preferMode === "comic" && chap.has_comic) {
+      modeSwitchEl.classList.toggle("hidden", !chap.has_comic);
+      if (chap.has_comic && preferComic) {
         setViewMode("comic");
       } else {
         setViewMode("text");
@@ -411,7 +320,7 @@
 
       highlightActiveToc(chap.id);
       readerScrollEl.scrollTo({ top: 0, behavior: "smooth" });
-      const modeParam = state.viewMode === "text" ? "" : `?mode=${state.viewMode}`;
+      const modeParam = state.viewMode === "comic" && chap.has_comic ? "?mode=comic" : "";
       history.replaceState(null, "", `${location.pathname}${modeParam}#${chap.id}`);
 
       resetAudioUI();
@@ -461,7 +370,6 @@
   });
 
   audioEl.addEventListener("playing", () => {
-    pauseAnimeVideo();
     playPauseBtn.classList.remove("loading");
     playIcon.textContent = "❚❚";
     audioStatus.textContent = "Воспроизведение (MP3 стрим)";
@@ -523,18 +431,27 @@
 
   prevBtn.addEventListener("click", () => {
     if (state.currentChapter?.prev_id) {
-      loadChapter(state.currentChapter.prev_id, false, state.viewMode);
+      loadChapter(state.currentChapter.prev_id, false, state.viewMode === "comic");
     }
   });
   nextBtn.addEventListener("click", () => {
     if (state.currentChapter?.next_id) {
-      loadChapter(state.currentChapter.next_id, false, state.viewMode);
+      loadChapter(state.currentChapter.next_id, false, state.viewMode === "comic");
     }
   });
 
-  modeTextBtn.addEventListener("click", () => switchModeAndUrl("text"));
-  modeComicBtn.addEventListener("click", () => switchModeAndUrl("comic"));
-  modeAnimeBtn.addEventListener("click", () => switchModeAndUrl("anime"));
+  modeTextBtn.addEventListener("click", () => {
+    setViewMode("text");
+    if (state.currentChapter) {
+      history.replaceState(null, "", `${location.pathname}#${state.currentChapter.id}`);
+    }
+  });
+  modeComicBtn.addEventListener("click", () => {
+    setViewMode("comic");
+    if (state.currentChapter) {
+      history.replaceState(null, "", `${location.pathname}?mode=comic#${state.currentChapter.id}`);
+    }
+  });
 
   themeToggleBtn.addEventListener("click", () => {
     applyTheme(state.theme === "dark" ? "light" : "dark");
@@ -564,11 +481,10 @@
     renderToc();
 
     const params = new URLSearchParams(location.search);
-    const modeParam = params.get("mode");
-    const preferMode = modeParam === "anime" ? "anime" : modeParam === "comic" ? "comic" : "text";
+    const preferComic = params.get("mode") === "comic";
     const hashId = decodeURIComponent(location.hash.replace(/^#/, ""));
     const firstId = state.books[0]?.chapters[0]?.id || "00-preface";
-    await loadChapter(hashId || firstId, false, preferMode);
+    await loadChapter(hashId || firstId, false, preferComic);
   }
 
   init();
