@@ -109,6 +109,7 @@ class SubtitleCue:
     start: float
     end: float
     text: str
+    speaker: str | None = None
 
 
 @dataclass
@@ -120,104 +121,142 @@ class SceneSpec:
     flash_in: bool = False
 
 
+def _piano_note(freq: float, dur: float, vel: float = 1.0) -> np.ndarray:
+    """Synthesize a bright, warm acoustic grand piano note (48 kHz)."""
+    n = max(1, int(dur * SAMPLE_RATE))
+    t = np.arange(n, dtype=np.float64) / SAMPLE_RATE
+    attack = np.minimum(1.0, t / 0.008)
+    # Multi-harmonic piano timbre: higher partials decay faster for crisp sparkle -> warm body
+    harmonics = [
+        (1.0, 1.00, 1.35),
+        (2.0, 0.42, 2.20),
+        (3.0, 0.19, 3.30),
+        (4.0, 0.09, 4.60),
+        (5.0, 0.04, 6.20),
+    ]
+    sig = np.zeros(n, dtype=np.float64)
+    for k, amp, rate in harmonics:
+        if freq * k < SAMPLE_RATE * 0.42:
+            # Slight string inharmonicity gives natural piano sheen
+            f_k = freq * k * (1.0 + 0.00018 * k * k)
+            sig += amp * np.exp(-t * rate) * np.sin(2.0 * np.pi * f_k * t)
+    # Subtle soft hammer transient
+    sig += 0.06 * np.exp(-t * 95.0) * np.sin(2.0 * np.pi * freq * 6.5 * t)
+    return (sig * attack * vel).astype(np.float64)
+
+
 def build_ambient_music(total_sec: float, scene_starts: list[float]) -> np.ndarray:
-    """Synthesize a warm Makoto-Shinkai-style stereo cosmic ambient soundtrack (48 kHz)."""
+    """Synthesize a bright, lively Makoto-Shinkai / Ghibli-style G-Major piano & strings OST."""
     n_samples = int(math.ceil(total_sec * SAMPLE_RATE))
     t = np.arange(n_samples, dtype=np.float64) / SAMPLE_RATE
 
-    # Warm emotional progression: Dm9 -> BbMaj7 -> Fadd9 -> Csus4/C -> Dadd9
-    chords_hz = [
-        [73.42, 146.83, 220.00, 261.63, 329.63, 440.00],  # Dm9
-        [58.27, 116.54, 174.61, 220.00, 293.66, 349.23],  # BbMaj7
-        [87.31, 174.61, 220.00, 261.63, 329.63, 392.00],  # Fadd9
-        [65.41, 130.81, 196.00, 261.63, 293.66, 392.00],  # Cadd9
-        [73.42, 146.83, 220.00, 293.66, 369.99, 440.00],  # Dadd9 (hopeful resolution)
+    bpm = 104.0
+    beat_sec = 60.0 / bpm
+    eighth_sec = beat_sec * 0.5
+    bar_sec = beat_sec * 4.0  # ~2.3077s per chord bar
+
+    # Uplifting, warm G-Major cinematic progression (8 bars cycling)
+    # Each entry: (bass_hz, [arpeggio chord tones low->high], melody_note_1, melody_note_2)
+    progression = [
+        (196.00, [246.94, 293.66, 392.00, 493.88, 587.33], 783.99, 739.99),  # G
+        (185.00, [220.00, 293.66, 369.99, 440.00, 587.33], 659.25, 587.33),  # D/F#
+        (164.81, [246.94, 293.66, 392.00, 493.88, 587.33], 783.99, 659.25),  # Em7
+        (130.81, [196.00, 246.94, 329.63, 392.00, 493.88], 587.33, 659.25),  # Cmaj9
+        (123.47, [196.00, 293.66, 392.00, 493.88, 587.33], 783.99, 880.00),  # G/B
+        (130.81, [196.00, 293.66, 329.63, 392.00, 587.33], 659.25, 587.33),  # Cadd9
+        (110.00, [196.00, 261.63, 329.63, 392.00, 523.25], 659.25, 783.99),  # Am7
+        (146.83, [220.00, 293.66, 369.99, 440.00, 587.33], 739.99, 659.25),  # D
     ]
 
-    chord_dur = total_sec / len(chords_hz)
     left = np.zeros(n_samples, dtype=np.float64)
     right = np.zeros(n_samples, dtype=np.float64)
 
-    for idx, freqs in enumerate(chords_hz):
-        c_start = idx * chord_dur
-        c_end = (idx + 1) * chord_dur
-        # Smooth raised-cosine crossfade window with 2.2s overlap
-        fade = min(2.4, chord_dur * 0.35)
-        w_start = max(0.0, c_start - fade * 0.5)
-        w_end = min(total_sec, c_end + fade * 0.5)
-        i0 = int(w_start * SAMPLE_RATE)
-        i1 = min(n_samples, int(w_end * SAMPLE_RATE))
-        if i1 <= i0:
-            continue
-        seg_t = t[i0:i1]
-        env = np.ones(i1 - i0, dtype=np.float64)
-        # Fade in
-        fi = int(min(fade, (i1 - i0) / SAMPLE_RATE * 0.45) * SAMPLE_RATE)
-        if fi > 0:
-            env[:fi] = 0.5 * (1.0 - np.cos(np.pi * np.linspace(0.0, 1.0, fi)))
-        # Fade out
-        fo = int(min(fade, (i1 - i0) / SAMPLE_RATE * 0.45) * SAMPLE_RATE)
-        if fo > 0:
-            env[-fo:] *= 0.5 * (1.0 + np.cos(np.pi * np.linspace(0.0, 1.0, fo)))
+    def add_stereo_note(start_s: float, note: np.ndarray, pan_l: float) -> None:
+        i0 = int(round(start_s * SAMPLE_RATE))
+        if i0 >= n_samples or i0 < 0:
+            return
+        i1 = min(n_samples, i0 + len(note))
+        seg = note[: i1 - i0]
+        left[i0:i1] += seg * pan_l
+        right[i0:i1] += seg * (1.0 - pan_l)
 
-        pad_l = np.zeros(i1 - i0, dtype=np.float64)
-        pad_r = np.zeros(i1 - i0, dtype=np.float64)
-        for fi_idx, f in enumerate(freqs):
-            amp = 0.24 if fi_idx == 0 else (0.16 if fi_idx < 3 else 0.085)
-            # Subtle stereo detune & slow vibrato shimmer
-            detune = 0.0028 * (1 if fi_idx % 2 == 0 else -1)
-            lfo = 1.0 + 0.0012 * np.sin(2.0 * np.pi * (0.14 + 0.03 * fi_idx) * seg_t)
-            ph_l = 2.0 * np.pi * f * (1.0 + detune) * seg_t * lfo
-            ph_r = 2.0 * np.pi * f * (1.0 - detune) * seg_t * lfo
-            # Warm sine + gentle 2nd harmonic
-            pad_l += amp * (0.82 * np.sin(ph_l) + 0.18 * np.sin(2.0 * ph_l + 0.4))
-            pad_r += amp * (0.82 * np.sin(ph_r) + 0.18 * np.sin(2.0 * ph_r + 1.1))
+    # 1. Flowing 8th-note grand piano arpeggios + lyrical melody + gentle off-beat pluck
+    arp_pattern = [0, 1, 2, 4, 3, 2, 1, 3]
+    arp_vel = [0.78, 0.56, 0.64, 0.72, 0.54, 0.60, 0.52, 0.66]
 
-        left[i0:i1] += pad_l * env
-        right[i0:i1] += pad_r * env
+    n_bars = int(math.ceil(max(0.0, total_sec - 2.6) / bar_sec))
+    for b_idx in range(n_bars):
+        bar_t = b_idx * bar_sec
+        bass_f, chord_tones, mel1, mel2 = progression[b_idx % len(progression)]
 
-    # Soft crystalline bell/piano chimes at scene transitions
-    chime_notes = [587.33, 659.25, 880.00, 783.99, 587.33, 880.00]
-    for s_idx, s_time in enumerate(scene_starts):
-        note = chime_notes[s_idx % len(chime_notes)]
-        dur = 4.2
-        i0 = int(max(0.0, s_time) * SAMPLE_RATE)
-        i1 = min(n_samples, int((s_time + dur) * SAMPLE_RATE))
-        if i1 <= i0:
-            continue
-        lt = np.arange(i1 - i0, dtype=np.float64) / SAMPLE_RATE
-        attack = np.minimum(1.0, lt / 0.035)
-        decay = np.exp(-lt * 1.15)
-        bell = attack * decay * (
-            0.13 * np.sin(2.0 * np.pi * note * lt)
-            + 0.045 * np.sin(2.0 * np.pi * note * 2.0 * lt)
-            + 0.015 * np.sin(2.0 * np.pi * note * 3.0 * lt)
-        )
-        pan_l = 0.65 if s_idx % 2 == 0 else 0.35
-        pan_r = 1.0 - pan_l
-        left[i0:i1] += bell * pan_l
-        right[i0:i1] += bell * pan_r
-        # Subtle echo 0.42s later on opposite channel
-        e0 = i0 + int(0.42 * SAMPLE_RATE)
-        e1 = min(n_samples, e0 + (i1 - i0))
-        if e1 > e0:
-            left[e0:e1] += bell[: e1 - e0] * pan_r * 0.42
-            right[e0:e1] += bell[: e1 - e0] * pan_l * 0.42
+        # Warm piano left-hand root + fifth foundation
+        add_stereo_note(bar_t, _piano_note(bass_f, bar_sec * 1.15, vel=0.58), pan_l=0.62)
+        add_stereo_note(bar_t + beat_sec * 2.0, _piano_note(bass_f * 1.5, beat_sec * 2.2, vel=0.38), pan_l=0.58)
 
-    # Warm low-pass filter so soundtrack is silky and never competes with voice sibilance
-    sos = butter(3, 1150.0, btype="low", fs=SAMPLE_RATE, output="sos")
-    left = sosfiltfilt(sos, left)
-    right = sosfiltfilt(sos, right)
+        # Flowing 8th-note arpeggios across the bar
+        for step in range(8):
+            nt_t = bar_t + step * eighth_sec
+            if nt_t >= total_sec - 2.2:
+                break
+            freq = chord_tones[arp_pattern[step] % len(chord_tones)]
+            # Subtle stereo spread by pitch (lower slightly left, higher slightly right)
+            pan_l = float(np.clip(0.60 - (freq - 200.0) / 1400.0, 0.28, 0.72))
+            add_stereo_note(nt_t, _piano_note(freq, eighth_sec * 3.4, vel=arp_vel[step] * 0.44), pan_l=pan_l)
 
-    # Global gentle fade-in (2.0s) and fade-out (3.2s)
-    fi = min(n_samples, int(2.0 * SAMPLE_RATE))
-    fo = min(n_samples, int(3.2 * SAMPLE_RATE))
-    left[:fi] *= np.linspace(0.0, 1.0, fi) ** 1.5
-    right[:fi] *= np.linspace(0.0, 1.0, fi) ** 1.5
-    left[-fo:] *= np.linspace(1.0, 0.0, fo) ** 1.8
-    right[-fo:] *= np.linspace(1.0, 0.0, fo) ** 1.8
+        # Sparkling lyrical top melody on beat 1 and beat 3.5 (every bar alternates density)
+        if bar_t + 0.1 < total_sec - 2.4:
+            add_stereo_note(bar_t, _piano_note(mel1, beat_sec * 2.6, vel=0.34), pan_l=0.38)
+            if b_idx % 2 == 0 and bar_t + beat_sec * 3.5 < total_sec - 2.4:
+                add_stereo_note(bar_t + beat_sec * 3.5, _piano_note(mel2, beat_sec * 1.8, vel=0.28), pan_l=0.42)
 
-    stereo = np.stack([left, right], axis=1)
+        # Soft airy string chord swell underneath (bright, gentle, never a muddy drone)
+        s0 = int(bar_t * SAMPLE_RATE)
+        s1 = min(n_samples, int((bar_t + bar_sec + 0.45) * SAMPLE_RATE))
+        if s1 > s0:
+            st = t[s0:s1]
+            env = np.sin(np.pi * np.linspace(0.0, 1.0, s1 - s0)) ** 0.7
+            pad_l = np.zeros(s1 - s0, dtype=np.float64)
+            pad_r = np.zeros(s1 - s0, dtype=np.float64)
+            for ti, f in enumerate(chord_tones[:4]):
+                det = 0.0022 * (1 if ti % 2 == 0 else -1)
+                pad_l += 0.055 * np.sin(2.0 * np.pi * f * (1.0 + det) * st)
+                pad_r += 0.055 * np.sin(2.0 * np.pi * f * (1.0 - det) * st)
+            left[s0:s1] += pad_l * env
+            right[s0:s1] += pad_r * env
+
+    # Warm hopeful final Gadd9 cadence chord at the outro
+    cad_t = max(0.0, total_sec - 3.6)
+    for fi, f in enumerate([196.00, 293.66, 392.00, 493.88, 587.33, 880.00]):
+        add_stereo_note(cad_t + fi * 0.045, _piano_note(f, 3.6, vel=0.42 if fi < 2 else 0.30), pan_l=0.58 - fi * 0.05)
+
+    # Gentle high-sparkle accent at each scene transition
+    for s_idx, s_time in enumerate(scene_starts[1:]):
+        f_chime = [783.99, 880.00, 1174.66, 987.77][s_idx % 4]
+        add_stereo_note(s_time, _piano_note(f_chime, 2.2, vel=0.22), pan_l=0.35 if s_idx % 2 == 0 else 0.65)
+
+    # Concert-hall multi-tap stereo reverb (gives the piano lush anime OST space)
+    rev_l = left.copy()
+    rev_r = right.copy()
+    for delay_ms, gain in [(37, 0.24), (71, 0.18), (113, 0.13), (179, 0.09), (263, 0.06)]:
+        d = int(delay_ms * SAMPLE_RATE / 1000.0)
+        if d < n_samples:
+            rev_l[d:] += right[:-d] * gain
+            rev_r[d:] += left[:-d] * gain
+
+    # Gentle silky high-cut at 3400 Hz (bright & clear, zero harshness, zero dullness)
+    sos = butter(3, 3400.0, btype="low", fs=SAMPLE_RATE, output="sos")
+    rev_l = sosfiltfilt(sos, rev_l)
+    rev_r = sosfiltfilt(sos, rev_r)
+
+    # Smooth fade-in (1.0s) and fade-out (2.6s)
+    fi = min(n_samples, int(1.0 * SAMPLE_RATE))
+    fo = min(n_samples, int(2.6 * SAMPLE_RATE))
+    rev_l[:fi] *= np.linspace(0.0, 1.0, fi) ** 1.3
+    rev_r[:fi] *= np.linspace(0.0, 1.0, fi) ** 1.3
+    rev_l[-fo:] *= np.linspace(1.0, 0.0, fo) ** 1.6
+    rev_r[-fo:] *= np.linspace(1.0, 0.0, fo) ** 1.6
+
+    stereo = np.stack([rev_l, rev_r], axis=1)
     peak = np.max(np.abs(stereo)) or 1.0
     return (stereo / peak).astype(np.float32)
 
@@ -239,7 +278,7 @@ def mix_voice_and_music(voice: np.ndarray, music: np.ndarray) -> np.ndarray:
     rms = np.convolve(rms, kernel, mode="same")
     # Map rms in [0.008 .. 0.07] -> duck factor [1.0 .. 0.0]
     speech_prob = np.clip((rms - 0.006) / 0.055, 0.0, 1.0)
-    music_gain = (0.34 - 0.21 * speech_prob).astype(np.float32)
+    music_gain = (0.36 - 0.21 * speech_prob).astype(np.float32)
 
     mix = np.empty((n, 2), dtype=np.float32)
     mix[:, 0] = v + music[:, 0] * music_gain
@@ -327,8 +366,11 @@ def render_title_card_layer(
     kw = kb[2] - kb[0]
     draw.text((cx - kw // 2, height // 2 - 86), kicker_spaced, font=f_kicker, fill=(232, 188, 112, 235))
 
-    # Main title
+    # Main title (auto-scale down if long chapter title)
     tb = draw.textbbox((0, 0), title, font=f_title)
+    if (tb[2] - tb[0]) > (width - 150):
+        f_title = load_font(FONT_SERIF_BOLD, 36)
+        tb = draw.textbbox((0, 0), title, font=f_title)
     tw = tb[2] - tb[0]
     th = tb[3] - tb[1]
     title_y = height // 2 - 44
@@ -427,26 +469,35 @@ class StardustOverlay:
             frame[y0:y1, x0:x1] = np.clip(patch, 0, 255).astype(np.uint8)
 
 
-def render_subtitle_rgba(text: str, width: int, bar_h: int = 126) -> np.ndarray:
+def render_subtitle_rgba(text: str, width: int, bar_h: int = 136, speaker: str | None = None) -> np.ndarray:
     """Pre-render a crisp 1-2 line Russian film subtitle overlay (bar_h, width, 4) uint8."""
     img = Image.new("RGBA", (width, bar_h), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img, "RGBA")
-    font = load_font(FONT_SANS, 26)
+    font = load_font(FONT_SANS, 25)
+    f_speaker = load_font(FONT_SANS_BOLD, 15)
 
-    lines = textwrap.wrap(text, width=62)
+    display_text = f"«{text}»" if speaker and not text.startswith("«") else text
+    lines = textwrap.wrap(display_text, width=62)
     if len(lines) > 2:
-        # Re-wrap slightly wider if 3 lines
-        lines = textwrap.wrap(text, width=74)[:2]
+        lines = textwrap.wrap(display_text, width=76)[:2]
 
     line_sizes = [draw.textbbox((0, 0), ln, font=font) for ln in lines]
     heights = [b[3] - b[1] for b in line_sizes]
     widths = [b[2] - b[0] for b in line_sizes]
-    total_h = sum(heights) + max(0, len(lines) - 1) * 8
-    max_w = max(widths) if widths else 0
+    speaker_h = 0
+    speaker_w = 0
+    speaker_label = speaker.upper() if speaker else ""
+    if speaker_label:
+        sb = draw.textbbox((0, 0), speaker_label, font=f_speaker)
+        speaker_w = sb[2] - sb[0]
+        speaker_h = (sb[3] - sb[1]) + 7
 
-    pad_x, pad_y = 26, 12
-    box_y0 = (bar_h - total_h) // 2 - pad_y
-    box_y1 = box_y0 + total_h + pad_y * 2
+    total_h = speaker_h + sum(heights) + max(0, len(lines) - 1) * 7
+    max_w = max([speaker_w, *widths]) if widths else speaker_w
+
+    pad_x, pad_y = 26, 11
+    box_y0 = max(2, (bar_h - total_h) // 2 - pad_y)
+    box_y1 = min(bar_h - 2, box_y0 + total_h + pad_y * 2)
     box_x0 = (width - max_w) // 2 - pad_x
     box_x1 = (width + max_w) // 2 + pad_x
 
@@ -454,17 +505,22 @@ def render_subtitle_rgba(text: str, width: int, bar_h: int = 126) -> np.ndarray:
     draw.rounded_rectangle(
         (box_x0, box_y0, box_x1, box_y1),
         radius=12,
-        fill=(8, 10, 18, 178),
-        outline=(224, 176, 104, 65),
+        fill=(8, 10, 18, 186),
+        outline=(232, 188, 112, 115 if speaker_label else 65),
         width=1,
     )
 
-    cur_y = (bar_h - total_h) // 2 - 2
+    cur_y = box_y0 + pad_y - 2
+    if speaker_label:
+        sx = (width - speaker_w) // 2
+        draw.text((sx, cur_y), speaker_label, font=f_speaker, fill=(242, 196, 114, 250))
+        cur_y += speaker_h
+
     for ln, w_ln, h_ln in zip(lines, widths, heights):
         x = (width - w_ln) // 2
-        draw.text((x + 1, cur_y + 2), ln, font=font, fill=(0, 0, 0, 210))
-        draw.text((x, cur_y), ln, font=font, fill=(250, 246, 238, 255))
-        cur_y += h_ln + 8
+        draw.text((x + 1, cur_y + 2), ln, font=font, fill=(0, 0, 0, 215))
+        draw.text((x, cur_y), ln, font=font, fill=(252, 248, 240, 255))
+        cur_y += h_ln + 7
 
     return np.asarray(img, dtype=np.uint8)
 
@@ -482,6 +538,7 @@ def composite_rgba_strip(frame: np.ndarray, overlay_rgba: np.ndarray, y_top: int
 def generate_anime_for_chapter(
     chapter_id: str,
     voice: str = "eugene",
+    dialogue_voice: str = "aidar",
     fps: int = 30,
     width: int = 1280,
     height: int = 720,
@@ -545,15 +602,29 @@ def generate_anime_for_chapter(
         p_start = cur_t
         append_silence(0.55)
         caption = (p.get("caption") or "").strip()
+        speaker = (p.get("speaker") or "").strip() or None
         dialogue = (p.get("dialogue") or "").strip()
-        full_text = caption if not dialogue else f"{caption} {dialogue}".strip()
-        segs = split_subtitle_segments(full_text)
-        for s_i, seg in enumerate(segs):
-            seg_audio = tts_segment(model, params, seg, voice)
-            s0, s1 = append_speech(seg_audio)
-            subtitles.append(SubtitleCue(start=s0, end=s1 + 0.16, text=seg))
-            if s_i + 1 < len(segs):
-                append_silence(0.22)
+
+        if caption:
+            cap_segs = split_subtitle_segments(caption)
+            for s_i, seg in enumerate(cap_segs):
+                seg_audio = tts_segment(model, params, seg, voice)
+                s0, s1 = append_speech(seg_audio)
+                subtitles.append(SubtitleCue(start=s0, end=s1 + 0.16, text=seg, speaker=None))
+                if s_i + 1 < len(cap_segs):
+                    append_silence(0.22)
+
+        if dialogue:
+            if caption:
+                append_silence(0.55)
+            dlg_segs = split_subtitle_segments(dialogue)
+            for d_i, seg in enumerate(dlg_segs):
+                seg_audio = tts_segment(model, params, seg, dialogue_voice)
+                s0, s1 = append_speech(seg_audio)
+                subtitles.append(SubtitleCue(start=s0, end=s1 + 0.18, text=seg, speaker=speaker))
+                if d_i + 1 < len(dlg_segs):
+                    append_silence(0.22)
+
         append_silence(0.85)
         scenes.append(SceneSpec(kind="panel", start=p_start, end=cur_t, panel_idx=idx, flash_in=(idx == 1)))
 
@@ -590,7 +661,8 @@ def generate_anime_for_chapter(
     )
     vignette = make_vignette_mask(width, height)
     stardust = StardustOverlay(width, height, count=52)
-    subtitle_overlays = [render_subtitle_rgba(c.text, width, bar_h=116) for c in subtitles]
+    subtitle_bar_h = 136
+    subtitle_overlays = [render_subtitle_rgba(c.text, width, bar_h=subtitle_bar_h, speaker=c.speaker) for c in subtitles]
 
     # Distinct smooth Ken Burns camera paths per panel: (scale0, scale1, cx0, cx1, cy0, cy1)
     trajectories = [
@@ -709,7 +781,7 @@ def generate_anime_for_chapter(
                         op = (t_sec - cue.start) / fade_t
                     elif cue.end - t_sec < fade_t:
                         op = (cue.end - t_sec) / fade_t
-                    composite_rgba_strip(frame, subtitle_overlays[c_idx], height - bar_px - 116 - 8, max(0.0, min(1.0, op)))
+                    composite_rgba_strip(frame, subtitle_overlays[c_idx], height - bar_px - subtitle_bar_h - 6, max(0.0, min(1.0, op)))
                     break
 
             proc.stdin.write(frame.tobytes())
@@ -742,12 +814,20 @@ def generate_anime_for_chapter(
 def main() -> None:
     parser = argparse.ArgumentParser(description="Generate a theatrical motion-anime MP4 for a chapter.")
     parser.add_argument("--chapter", default="01-book-of-origin/01-first-light", help="Chapter ID (e.g. 01-book-of-origin/01-first-light)")
-    parser.add_argument("--voice", default="eugene", help="Silero TTS v5 voice (default: eugene)")
+    parser.add_argument("--voice", default="eugene", help="Silero TTS v5 narrator voice (default: eugene)")
+    parser.add_argument("--dialogue-voice", default="aidar", help="Silero TTS v5 character dialogue voice (default: aidar)")
     parser.add_argument("--fps", type=int, default=30)
     parser.add_argument("--width", type=int, default=1280)
     parser.add_argument("--height", type=int, default=720)
     args = parser.parse_args()
-    generate_anime_for_chapter(args.chapter, voice=args.voice, fps=args.fps, width=args.width, height=args.height)
+    generate_anime_for_chapter(
+        args.chapter,
+        voice=args.voice,
+        dialogue_voice=args.dialogue_voice,
+        fps=args.fps,
+        width=args.width,
+        height=args.height,
+    )
 
 
 if __name__ == "__main__":
