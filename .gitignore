@@ -15,3 +15,5 @@ audio/
 __pycache__/
 *.pyc
 .venv/
+.venv-video/
+tools/.hf_cache/
