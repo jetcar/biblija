@@ -284,7 +284,7 @@
         <span class="comic-style-tag">Аниме · Пилотный выпуск</span>
         <h2>${chap.title}</h2>
         ${chap.epigraph ? `<p class="comic-epigraph">${chap.epigraph}</p>` : ""}
-        <div class="comic-hint">Озвучка Silero v5 (Евгений) · Оригинальный эмбиент · Субтитры</div>
+        <div class="comic-hint">Аниме-версия главы · 16:9 · без закадрового текста</div>
       </div>
       <div class="anime-player-frame">
         <video id="animeVideo" controls playsinline preload="metadata" poster="${posterUrl}">

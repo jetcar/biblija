@@ -14,6 +14,7 @@ use std::env;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::UNIX_EPOCH;
 use tower::ServiceExt;
 use tower_http::{
     compression::CompressionLayer,
@@ -130,6 +131,21 @@ fn anime_video_path(comics_dir: &Path, chap_id: &str) -> PathBuf {
     p
 }
 
+fn video_url_with_version(comics_dir: &Path, chap_id: &str) -> Option<String> {
+    let p = anime_video_path(comics_dir, chap_id);
+    let meta = std::fs::metadata(&p).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    let ver = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    Some(format!("api/comic-assets/{}/anime.mp4?v={}", chap_id, ver))
+}
+
 async fn api_health(State(state): State<Arc<AppState>>) -> impl IntoResponse {
     let total_audio = count_mp3_recursive(&state.audio_dir);
     let voices: Vec<&str> = VOICE_CATALOG.iter().map(|(id, _, _)| *id).collect();
@@ -238,12 +254,8 @@ async fn api_chapter(
     }
 
     let has_comic = comic_json_path(&state.comics_dir, &chap.summary.id).is_file();
-    let has_video = anime_video_path(&state.comics_dir, &chap.summary.id).is_file();
-    let video_url = if has_video {
-        Some(format!("api/comic-assets/{}/anime.mp4", chap.summary.id))
-    } else {
-        None
-    };
+    let video_url = video_url_with_version(&state.comics_dir, &chap.summary.id);
+    let has_video = video_url.is_some();
 
     Json(json!({
         "id": chap.summary.id,
@@ -310,12 +322,9 @@ async fn api_comic(
         }
     }
 
-    if anime_video_path(&state.comics_dir, &chap.summary.id).is_file() {
+    if let Some(vurl) = video_url_with_version(&state.comics_dir, &chap.summary.id) {
         if let Some(obj) = val.as_object_mut() {
-            obj.insert(
-                "video_url".to_string(),
-                json!(format!("api/comic-assets/{}/anime.mp4", chap.summary.id)),
-            );
+            obj.insert("video_url".to_string(), json!(vurl));
         }
     }
 
@@ -351,12 +360,16 @@ async fn api_comic_asset(
         return StatusCode::NOT_FOUND.into_response();
     }
 
+    let is_mp4 = rel.ends_with(".mp4");
     match ServeFile::new(canon_target).oneshot(req).await {
         Ok(mut res) => {
-            res.headers_mut().insert(
-                header::CACHE_CONTROL,
-                HeaderValue::from_static("public, max-age=86400"),
-            );
+            let cc = if is_mp4 {
+                "public, max-age=300, must-revalidate"
+            } else {
+                "public, max-age=86400"
+            };
+            res.headers_mut()
+                .insert(header::CACHE_CONTROL, HeaderValue::from_static(cc));
             res.into_response()
         }
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
