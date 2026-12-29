@@ -17,3 +17,4 @@ __pycache__/
 .venv/
 .venv-video/
 tools/.hf_cache/
+anime/**/frames/
